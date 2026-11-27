@@ -1,54 +1,123 @@
-# Multi-Platform AI Debate Council
+# Agent Debate: Autonomous Multi-Platform AI Council
 
-An autonomous **Multi-AI Debate & Peer-Review Orchestrator** built to let multiple AI platforms (**Antigravity / Gemini**, **Claude Desktop**, and **OpenRouter Free LLMs** like DeepSeek R1 & Llama 3.3) critique, debate, score, and synthesize solutions together before producing a final verified output.
-
----
-
-## Architecture Overview
-
-1. **Stage 1 — Rotating Draft:** Primary drafter generates `initial_draft.md` and commits it to Git.
-2. **Stage 2 — Adversarial Peer Review:** Peer models (via OpenRouter API or Claude Desktop MCP via `ai_peer_review.md`) find bugs, edge cases, and blind spots.
-3. **Stage 3 — Quantitative Scoring (1–5):** Critiques are evaluated on *Technical Rigor (35%)*, *Impact (30%)*, *Feasibility (20%)*, and *Actionability (15%)*. Critiques scoring `>= 3.5` are accepted.
-4. **Stage 4 — Consensus Synthesis:** Final solution is saved to `final_solution.md` with full Git commit audit trails.
+An autonomous **Multi-AI Deliberation Engine** where **Antigravity (Gemini)**, **Claude Desktop**, and **OpenRouter Free LLMs (DeepSeek R1, Llama 3.3)** engage in structured adversarial debate, cross-critique, and quantitative scoring to produce battle-tested solutions.
 
 ---
 
-## Project Files
+## Architecture Blueprint
 
-| File | Purpose |
-| :--- | :--- |
-| `ai_council.py` | Main multi-model debate orchestrator (zero external dependencies required) |
-| `watcher.py` | Real-time directory watcher that detects new/updated `.md` review files (e.g., from Claude Desktop) |
-| `multi_ai_council_workflow_plan.md` | Full architecture specification, scoring math, and external AI prompts |
-| `.env.example` | Template for OpenRouter / Omni-RAG API keys |
-| `tests/test_council.py` | Unit tests for scoring, env parsing, and debate flow |
+```
+                    +------------------------------------+
+                    |       User Assignment / Goal       |
+                    +-----------------+------------------+
+                                      |
+                      [Stage 1: Primary Proposition]
+                                      |
+                    +-----------------+------------------+
+                    |    Antigravity Active Drafter      |
+                    +-----------------+------------------+
+                                      |
+                      [Stage 2: Adversarial Audit]
+                                      |
+            +-------------------------+-------------------------+
+            |                                                   |
+            v                                                   v
++-----------------------+                           +-----------------------+
+|  Claude Desktop (MCP) |                           |  DeepSeek R1 / Llama  |
+|  Security & Edge-Case |                           |  Alternate Paradigms  |
++-----------+-----------+                           +-----------+-----------+
+            |                                                   |
+            +-------------------------+-------------------------+
+                                      |
+                    [Stage 3: Cross-Rebuttal & Defense]
+                                      |
+                    +-----------------+------------------+
+                    |  Antigravity Active Rebuttal       |
+                    |  (Defends Logic / Rebuts Nitpicks) |
+                    +-----------------+------------------+
+                                      |
+                    [Stage 4: Quantitative Scoring & Consensus]
+                                      |
+                    +-----------------+------------------+
+                    | Final Synthesized Deliverable      |
+                    | (Git Commit Audit Trail)           |
+                    +------------------------------------+
+```
 
 ---
 
-## Quick Start
+## Two Specialized Execution Variants
 
-### 1. Configure Environment
+### 1. `agent-debate` (Code, Systems & Technical Architecture)
+* **Goal:** Hard coding assignments, backend architectures, concurrency, and bug fixing.
+* **Review Focus:** Memory leaks, race conditions, edge-case failure, and algorithmic efficiency.
+* **Output:** `final_solution.md` + automated test scripts.
+* **Launcher:** `scripts/run_council.bat`
+
+### 2. `agent-debate-r` (Reasoning & Deep Academic Research)
+* **Goal:** Thesis proposals, literature reviews, essay critiques, study assignments, and documentation.
+* **Review Focus:** Logical fallacies, theoretical depth, missing citations, and counter-theories.
+* **Zero Code:** Strictly focused on human-readable scholarly analysis without writing code snippets.
+* **Launcher:** `scripts/run_research_council.bat`
+
+---
+
+## Repository Structure
+
+```text
+agent-debate/
+├── .agents/skills/            # Registered Antigravity Skills
+│   ├── agent-debate/          # Technical & code debate skill
+│   └── agent-debate-r/        # Academic research & reasoning skill
+├── .github/workflows/         # Automated GitHub Actions CI test suite
+├── docs/                      # Master architectural specifications & review logs
+│   ├── multi_ai_council_workflow_plan.md
+│   ├── ai_peer_review.md
+│   ├── council_workflow_review.md
+│   └── documentation_summary.md
+├── prompts/                   # System prompt definitions for council members
+│   ├── adversarial_reviewer.md
+│   ├── antigravity_rebuttal.md
+│   └── council_chairman.md
+├── scripts/                   # 1-Click Windows execution launchers
+│   ├── run_council.bat
+│   ├── run_research_council.bat
+│   └── start_watcher.bat
+├── tests/                     # Unit test suite for scoring & debate flows
+│   └── test_council.py
+├── ai_council.py              # Main multi-model orchestrator
+├── watcher.py                 # Real-time directory watcher for external AI reviews
+├── CLAUDE.md                  # Claude Code integration instructions
+├── LICENSE                    # Open-source MIT license
+└── README.md                  # Comprehensive documentation
+```
+
+---
+
+## Quick Start Guide
+
+### 1. Set Up Configuration
 ```bash
 copy .env.example .env
 ```
-Open `.env` and add your `OPENROUTER_API_KEY` (free tier works out of the box).
+Add your local proxy or OpenRouter credentials inside `.env` (`.gitignore` ensures your keys are never committed).
 
-### 2. Run a Multi-AI Debate
+### 2. Run a Technical Debate
 ```bash
-python ai_council.py --prompt "Design a rate-limited REST API cache in Python"
-```
-Or pass a problem file:
-```bash
-python ai_council.py --file problem.txt --rounds 2
+python ai_council.py --prompt "Design a distributed lock with Redis and TTL"
 ```
 
-### 3. Run the Live Review Watcher (For Claude Desktop Cross-Device Sync)
+### 3. Run a Research / Academic Debate
+```bash
+python ai_council.py --mode research --prompt "Analyze the epistemological limits of empirical observation"
+```
+
+### 4. Run the Cross-Device Watcher
 ```bash
 python watcher.py
 ```
-Whenever Claude Desktop (or any external AI) writes or updates a `.md` review file in this folder, `watcher.py` detects it immediately, logs the diff, and optionally auto-commits it to Git.
 
-### 4. Run Unit Tests
+### 5. Execute Automated Tests
 ```bash
 python -m unittest discover -s tests -v
 ```
