@@ -153,19 +153,25 @@ def call_chat_endpoint(
 
 
 def call_with_fallback(config: CouncilConfig, model: str, messages: List[Dict[str, str]]) -> str:
-    """Call primary model on OpenRouter, falling back to fallback_model or Omni-RAG on failure."""
+    """Call primary model, falling back to auto or alternative models on rate-limit or errors."""
     try:
         return call_chat_endpoint(config.openrouter_url, config.openrouter_api_key, model, messages)
     except Exception as primary_err:
-        if model != config.fallback_model:
+        # Fallback 1: Try the configured fallback_model or auto on primary proxy
+        for candidate in (config.fallback_model, "auto"):
+            if candidate and candidate != model:
+                try:
+                    return call_chat_endpoint(config.openrouter_url, config.openrouter_api_key, candidate, messages, retries=1)
+                except Exception:
+                    pass
+
+        # Fallback 2: Try OmniRoute if configured and not dummy
+        if config.omnirag_api_key and config.omnirag_url and "example" not in config.omnirag_url and "your-" not in config.omnirag_api_key:
             try:
-                return call_chat_endpoint(
-                    config.openrouter_url, config.openrouter_api_key, config.fallback_model, messages, retries=2
-                )
+                return call_chat_endpoint(config.omnirag_url, config.omnirag_api_key, "auto/best-chat", messages, retries=1)
             except Exception:
                 pass
-        if config.omnirag_api_key and config.omnirag_url and "example" not in config.omnirag_url:
-            return call_chat_endpoint(config.omnirag_url, config.omnirag_api_key, model, messages, retries=2)
+
         raise primary_err
 
 
@@ -230,11 +236,13 @@ def evaluate_critique(config: CouncilConfig, evaluator_model: str, critique_text
     return scores
 
 
-def run_council(config: CouncilConfig, problem: str, external_review_file: Optional[Path] = None) -> Path:
+def run_council(config: CouncilConfig, problem: str, external_review_file: Optional[Path] = None, mode: str = "code") -> Path:
     """Run the rotating multi-round AI debate and save outputs to workspace."""
     ws = config.workspace_dir
     ws.mkdir(parents=True, exist_ok=True)
-    debate_log: List[str] = [f"# AI Council Debate Log\n**Started:** {datetime.now().isoformat()}\n**Problem:**\n{problem}\n"]
+    is_research = (mode == "research")
+    mode_label = "Research & Reasoning (R-Variant)" if is_research else "Technical & Code Architecture"
+    debate_log: List[str] = [f"# AI Council Debate Log ({mode_label})\n**Started:** {datetime.now().isoformat()}\n**Topic / Problem:**\n{problem}\n"]
 
     current_draft = ""
     for round_idx in range(1, config.max_rounds + 1):
@@ -242,24 +250,41 @@ def run_council(config: CouncilConfig, problem: str, external_review_file: Optio
         reviewers = [m for m in config.models if m != drafter]
 
         if round_idx == 1:
-            draft_prompt = (
-                "You are the Lead Architect for Round 1. Produce a thorough, production-ready "
-                f"technical solution for the following problem:\n\n{problem}"
-            )
+            if is_research:
+                draft_prompt = (
+                    "You are the Lead Academic Researcher for Round 1. Produce a deeply reasoned, rigorous "
+                    "research paper, study assignment solution, proposal, or conceptual analysis for the topic below.\n"
+                    "Focus strictly on analytical depth, structured arguments, literature synthesis, and methodology. "
+                    f"Do NOT write code.\n\nTopic / Problem:\n{problem}"
+                )
+            else:
+                draft_prompt = (
+                    "You are the Lead Architect for Round 1. Produce a thorough, production-ready "
+                    f"technical solution for the following problem:\n\n{problem}"
+                )
             current_draft = call_with_fallback(config, drafter, [{"role": "user", "content": draft_prompt}])
-            (ws / "initial_draft.md").write_text(current_draft, encoding="utf-8")
+            draft_filename = "research_draft.md" if is_research else "initial_draft.md"
+            (ws / draft_filename).write_text(current_draft, encoding="utf-8")
             if config.git_auto_commit:
-                run_git_commit(ws, ["initial_draft.md"], f"[Draft] Round 1 initial solution by {drafter}", drafter)
+                run_git_commit(ws, [draft_filename], f"[Draft] Round 1 {mode} draft by {drafter}", drafter)
         else:
             debate_log.append(f"\n---\n## Round {round_idx} (Rotating Drafter: `{drafter}`)\n")
 
         critiques_summary: List[str] = []
         for reviewer in reviewers:
-            critique_prompt = (
-                f"You are an Adversarial Peer Reviewer (`{reviewer}`). Brutally audit this draft "
-                "for bugs, edge cases, security risks, or suboptimal design. Provide concrete fixes.\n\n"
-                f"Draft:\n{current_draft}"
-            )
+            if is_research:
+                critique_prompt = (
+                    f"You are an Academic Peer Reviewer (`{reviewer}`). Rigorously audit this research draft "
+                    "for logical fallacies, ungrounded assertions, missing citations, or counter-theories. "
+                    f"Focus on intellectual rigor and conceptual clarity. Do NOT critique code.\n\n"
+                    f"Research Draft:\n{current_draft}"
+                )
+            else:
+                critique_prompt = (
+                    f"You are an Adversarial Peer Reviewer (`{reviewer}`). Brutally audit this draft "
+                    "for bugs, edge cases, security risks, or suboptimal design. Provide concrete fixes.\n\n"
+                    f"Draft:\n{current_draft}"
+                )
             critique = call_with_fallback(config, reviewer, [{"role": "user", "content": critique_prompt}])
             eval_result = evaluate_critique(config, drafter, critique)
             critiques_summary.append(
@@ -276,24 +301,34 @@ def run_council(config: CouncilConfig, problem: str, external_review_file: Optio
 
         debate_log.extend(critiques_summary)
 
-        synthesis_prompt = (
-            f"You are the Council Chairman (`{drafter}`). Incorporate all critiques marked Accepted "
-            "(score >= 3.5), address Contested points, reject weak objections with brief rationale, "
-            "and produce an upgraded, clean solution.\n\n"
-            f"Current Draft:\n{current_draft}\n\n"
-            "Peer Critiques:\n" + "\n\n".join(critiques_summary)
-        )
+        if is_research:
+            synthesis_prompt = (
+                f"You are the Academic Council Chair (`{drafter}`). Incorporate all research critiques marked Accepted "
+                "(score >= 3.5), reconcile conflicting arguments, dismiss weak points, and produce a publication-grade "
+                f"final research paper/proposal.\n\n"
+                f"Current Draft:\n{current_draft}\n\n"
+                "Peer Critiques:\n" + "\n\n".join(critiques_summary)
+            )
+        else:
+            synthesis_prompt = (
+                f"You are the Council Chairman (`{drafter}`). Incorporate all critiques marked Accepted "
+                "(score >= 3.5), address Contested points, reject weak objections with brief rationale, "
+                "and produce an upgraded, clean solution.\n\n"
+                f"Current Draft:\n{current_draft}\n\n"
+                "Peer Critiques:\n" + "\n\n".join(critiques_summary)
+            )
         current_draft = call_with_fallback(config, drafter, [{"role": "user", "content": synthesis_prompt}])
 
-    final_path = ws / "final_solution.md"
+    final_filename = "final_research_paper.md" if is_research else "final_solution.md"
+    final_path = ws / final_filename
     final_path.write_text(current_draft, encoding="utf-8")
     (ws / "council_debate_log.md").write_text("\n".join(debate_log), encoding="utf-8")
 
     if config.git_auto_commit:
         run_git_commit(
             ws,
-            ["final_solution.md", "council_debate_log.md"],
-            f"[Consensus] Final solution synthesized across {config.max_rounds} rounds",
+            [final_filename, "council_debate_log.md"],
+            f"[Consensus] Final {mode} deliverable synthesized across {config.max_rounds} rounds",
             "Council-Chairman",
         )
     return final_path
@@ -306,6 +341,7 @@ def main() -> int:
     parser.add_argument("--file", type=str, help="Path to a text/markdown file containing the problem")
     parser.add_argument("--workspace", type=str, default=None, help="Workspace directory path")
     parser.add_argument("--rounds", type=int, default=None, help="Number of rotating debate rounds")
+    parser.add_argument("--mode", type=str, choices=["code", "research"], default="code", help="Debate mode: code or research (R-variant)")
     parser.add_argument("--external-review", type=str, default="ai_peer_review.md", help="Optional local peer review file")
     args = parser.parse_args()
 
@@ -322,10 +358,10 @@ def main() -> int:
         return 1
 
     ext_path = config.workspace_dir / args.external_review if args.external_review else None
-    print(f"[*] Starting AI Council ({config.max_rounds} rounds) in: {config.workspace_dir}")
+    print(f"[*] Starting AI Council [{args.mode.upper()} MODE] ({config.max_rounds} rounds) in: {config.workspace_dir}")
     print(f"[*] Models: {', '.join(config.models)}")
 
-    final_file = run_council(config, problem, external_review_file=ext_path)
+    final_file = run_council(config, problem, external_review_file=ext_path, mode=args.mode)
     print(f"[+] Consensus complete! Saved to: {final_file}")
     return 0
 
