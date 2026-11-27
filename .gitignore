@@ -1,0 +1,20 @@
+# Environment variables (NEVER commit actual keys)
+.env
+.env.local
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Generated debate outputs & logs (optional: track via separate branches or unignore if desired)
+*.log
+.watcher_state.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/

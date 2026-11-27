@@ -1,0 +1,4 @@
+# Core scripts use Python 3.12 standard library only (zero required external packages).
+# Optional packages if you extend the project with FastAPI or Watchdog:
+python-dotenv>=1.0.0
+requests>=2.31.0
