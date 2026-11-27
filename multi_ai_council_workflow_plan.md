@@ -1,5 +1,15 @@
 # Multi-Platform AI Debate Council: Comprehensive Architecture & Master Plan
 
+## Table of Contents
+1. [Executive Summary & Core Objectives](#1-executive-summary--core-objectives)
+2. [Infrastructure & Constraints](#2-infrastructure--constraints)
+3. [Analysis of Peer Review Feedback (`ai_peer_review.md`)](#3-analysis-of-peer-review-feedback-ai_peer_reviewmd)
+4. [Upgraded Architectural Blueprint](#4-upgraded-architectural-blueprint)
+5. [Quantitative Critique Scoring Framework (1–5 Scale)](#5-quantitative-critique-scoring-framework-15-scale)
+6. [Rotating Drafter & Git Integration Specification](#6-rotating-drafter--git-integration-specification)
+7. [Operational Implementation: `ai_council.py`](#7-operational-implementation-ai_councilpy)
+8. [Universal Reviewer Prompt for External AIs](#8-universal-reviewer-prompt-for-external-ais)
+
 ---
 
 ## 1. Executive Summary & Core Objectives
