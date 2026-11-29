@@ -31,13 +31,13 @@ WEIGHTS = {
 }
 
 NON_GEMINI_DEFAULT_POOL = [
-    "gpt-oss-120b",
-    "nemotron-3-ultra-550b",
     "mistral-small-3.2-24b",
+    "gpt-oss-120b",
     "qwen2.5-vl-72b",
+    "nemotron-3-ultra-550b",
     "gpt-oss-20b",
-    "nemotron-3.5-lightning",
     "qwen3.5-9b",
+    "nemotron-3.5-lightning",
 ]
 
 
@@ -207,7 +207,7 @@ def call_chat_endpoint_full(
     model: str,
     messages: List[Dict[str, str]],
     retries: int = 2,
-    timeout: float = 45.0,
+    timeout: float = 90.0,
     exclude_gemini: bool = False,
 ) -> Dict[str, Any]:
     """Send chat completion request and return content, actual model, and usage."""
@@ -263,7 +263,7 @@ def call_chat_endpoint(
 
 
 def call_with_fallback(config: CouncilConfig, model: str, messages: List[Dict[str, str]]) -> str:
-    """Call primary model, falling back to configured fallback_model on errors."""
+    """Call primary model, falling back across configured fallback and peer models on errors."""
     try:
         return call_chat_endpoint_full(
             config.openrouter_url,
@@ -273,22 +273,27 @@ def call_with_fallback(config: CouncilConfig, model: str, messages: List[Dict[st
             exclude_gemini=config.exclude_gemini,
         )["content"]
     except Exception as primary_err:
-        candidates = [config.fallback_model]
+        candidates = [config.fallback_model] + [m for m in config.models if m != model]
         if not config.exclude_gemini:
             candidates.append("auto")
+        seen = {model}
         for candidate in candidates:
-            if candidate and candidate != model and not (config.exclude_gemini and is_gemini_or_router(candidate)):
-                try:
-                    return call_chat_endpoint_full(
-                        config.openrouter_url,
-                        config.openrouter_api_key,
-                        candidate,
-                        messages,
-                        retries=1,
-                        exclude_gemini=config.exclude_gemini,
-                    )["content"]
-                except Exception:
-                    pass
+            if not candidate or candidate in seen:
+                continue
+            seen.add(candidate)
+            if config.exclude_gemini and is_gemini_or_router(candidate):
+                continue
+            try:
+                return call_chat_endpoint_full(
+                    config.openrouter_url,
+                    config.openrouter_api_key,
+                    candidate,
+                    messages,
+                    retries=1,
+                    exclude_gemini=config.exclude_gemini,
+                )["content"]
+            except Exception:
+                pass
 
         if (
             not config.exclude_gemini
@@ -354,11 +359,15 @@ def run_identity_handshake(config: CouncilConfig, models: List[str], tracker: Di
     for m in models:
         if config.exclude_gemini and is_gemini_or_router(m):
             continue
+        print(f"[*] Probing identity of '{m}'...", flush=True)
         reply = call_tracked(config, m, [{"role": "user", "content": prompt}], tracker, "Identity Check", allow_fallback=False)
         if reply is not None:
             clean_reply = re.sub(r"\s+", " ", reply).strip()
             tracker[m].self_identity = clean_reply
             active_models.append(m)
+            print(f"    [+] {m} -> {clean_reply[:100]}", flush=True)
+        else:
+            print(f"    [-] {m} unavailable ({tracker[m].last_error})", flush=True)
     return active_models
 
 
@@ -496,105 +505,109 @@ def run_council(
         debate_log.append("")
 
     current_draft = ""
-    for round_idx in range(1, config.max_rounds + 1):
-        drafter = active_models[(round_idx - 1) % len(active_models)]
-        reviewers = [m for m in active_models if m != drafter]
-
-        if round_idx == 1:
-            if is_research:
-                draft_prompt = (
-                    "You are the Lead Academic Researcher for Round 1. Produce a deeply reasoned, rigorous "
-                    "research paper, study assignment solution, proposal, or conceptual analysis for the topic below.\n"
-                    "Focus strictly on analytical depth, structured arguments, literature synthesis, and methodology. "
-                    f"Do NOT write code.\n\nTopic / Problem:\n{problem}"
-                )
-            else:
-                draft_prompt = (
-                    "You are the Lead Architect for Round 1. Produce a thorough, production-ready "
-                    f"technical solution with clean working code for the following problem:\n\n{problem}"
-                )
-            current_draft = call_tracked(config, drafter, [{"role": "user", "content": draft_prompt}], tracker, "Drafter") or ""
-            draft_filename = "research_draft.md" if is_research else "initial_draft.md"
-            (ws / draft_filename).write_text(current_draft, encoding="utf-8")
-            debate_log.append(f"## Round 1 Initial Draft (`{drafter}`)\n\n{current_draft}\n")
-            if config.git_auto_commit:
-                run_git_commit(ws, [draft_filename], f"[Draft] Round 1 {mode} draft by {drafter}", drafter)
-        else:
-            debate_log.append(f"\n---\n## Round {round_idx} (Rotating Drafter: `{drafter}`)\n")
-
-        critiques_summary: List[str] = []
-        for reviewer in reviewers:
-            if is_research:
-                critique_prompt = (
-                    f"You are an Academic Peer Reviewer (`{reviewer}`). Rigorously audit this research draft "
-                    "for logical fallacies, ungrounded assertions, missing citations, or counter-theories. "
-                    f"Focus on intellectual rigor and conceptual clarity. Do NOT critique code.\n\n"
-                    f"Research Draft:\n{current_draft}"
-                )
-            else:
-                critique_prompt = (
-                    f"You are an Adversarial Peer Reviewer (`{reviewer}`). Brutally audit this draft "
-                    "for bugs, edge cases, security risks, or suboptimal design. Provide concrete code fixes.\n\n"
-                    f"Draft:\n{current_draft}"
-                )
-            critique = call_tracked(
-                config, reviewer, [{"role": "user", "content": critique_prompt}], tracker, "Reviewer", allow_fallback=False
-            )
-            if critique is None:
-                continue
-            eval_result = evaluate_critique(config, drafter, critique, tracker=tracker)
-            tracker[reviewer].scores.append(float(eval_result["final_score"]))
-            critiques_summary.append(
-                f"### Reviewer: `{reviewer}` | Score: **{eval_result['final_score']}** ({eval_result['status']})\n\n{critique}"
-            )
-
-        if round_idx == 1 and external_review_file and external_review_file.exists():
-            ext_text = external_review_file.read_text(encoding="utf-8")
-            ext_score = evaluate_critique(config, drafter, ext_text, tracker=tracker)
-            critiques_summary.append(
-                f"### External File Reviewer (`{external_review_file.name}`) | Score: **{ext_score['final_score']}** ({ext_score['status']})\n\n{ext_text}"
-            )
-
-        debate_log.extend(critiques_summary)
-
-        rebuttal_prompt = (
-            f"You are the Lead Debater (`{drafter}`). Review all peer critiques below:\n"
-            "1. Concede points that identify real flaws or edge cases (Score >= 3.5).\n"
-            "2. Rebut objections that represent over-engineering or false premises.\n"
-            "3. State your revised technical stance before final synthesis.\n\n"
-            f"Draft:\n{current_draft}\n\n"
-            "Peer Critiques:\n" + "\n\n".join(critiques_summary)
-        )
-        rebuttal = call_tracked(config, drafter, [{"role": "user", "content": rebuttal_prompt}], tracker, "Rebuttal") or ""
-        debate_log.append(f"\n### Rebuttal & Defense (`{drafter}`)\n\n{rebuttal}\n")
-
-        if is_research:
-            synthesis_prompt = (
-                f"You are the Academic Council Chair (`{drafter}`). Incorporate all research critiques marked Accepted "
-                "(score >= 3.5), reconcile conflicting arguments, dismiss weak points, and produce a publication-grade "
-                f"final research paper/proposal.\n\n"
-                f"Current Draft:\n{current_draft}\n\n"
-                f"Rebuttal:\n{rebuttal}\n\n"
-                "Peer Critiques:\n" + "\n\n".join(critiques_summary)
-            )
-        else:
-            synthesis_prompt = (
-                f"You are the Council Chairman (`{drafter}`). Incorporate all critiques marked Accepted "
-                "(score >= 3.5), address Contested points, reject weak objections with brief rationale, "
-                "and produce an upgraded, clean solution with working code.\n\n"
-                f"Current Draft:\n{current_draft}\n\n"
-                f"Rebuttal:\n{rebuttal}\n\n"
-                "Peer Critiques:\n" + "\n\n".join(critiques_summary)
-            )
-        current_draft = call_tracked(config, drafter, [{"role": "user", "content": synthesis_prompt}], tracker, "Synthesizer") or current_draft
-
     final_filename = "final_research_paper.md" if is_research else "final_solution.md"
     final_path = ws / final_filename
-    final_path.write_text(current_draft, encoding="utf-8")
-    (ws / "council_debate_log.md").write_text("\n".join(debate_log), encoding="utf-8")
 
-    tracking_report = render_tracking_report(tracker, mode=mode, exclude_gemini=config.exclude_gemini)
-    (ws / "model_tracking_report.md").write_text(tracking_report, encoding="utf-8")
+    try:
+        for round_idx in range(1, config.max_rounds + 1):
+            drafter = active_models[(round_idx - 1) % len(active_models)]
+            reviewers = [m for m in active_models if m != drafter]
+
+            if round_idx == 1:
+                if is_research:
+                    draft_prompt = (
+                        "You are the Lead Academic Researcher for Round 1. Produce a deeply reasoned, rigorous "
+                        "research paper, study assignment solution, proposal, or conceptual analysis for the topic below.\n"
+                        "Focus strictly on analytical depth, structured arguments, literature synthesis, and methodology. "
+                        f"Do NOT write code.\n\nTopic / Problem:\n{problem}"
+                    )
+                else:
+                    draft_prompt = (
+                        "You are the Lead Architect for Round 1. Produce a thorough, production-ready "
+                        f"technical solution with clean working code for the following problem:\n\n{problem}"
+                    )
+                print(f"[*] Round 1 Drafter: {drafter}", flush=True)
+                current_draft = call_tracked(config, drafter, [{"role": "user", "content": draft_prompt}], tracker, "Drafter") or ""
+                draft_filename = "research_draft.md" if is_research else "initial_draft.md"
+                (ws / draft_filename).write_text(current_draft, encoding="utf-8")
+                debate_log.append(f"## Round 1 Initial Draft (`{drafter}`)\n\n{current_draft}\n")
+                if config.git_auto_commit:
+                    run_git_commit(ws, [draft_filename], f"[Draft] Round 1 {mode} draft by {drafter}", drafter)
+            else:
+                debate_log.append(f"\n---\n## Round {round_idx} (Rotating Drafter: `{drafter}`)\n")
+
+            critiques_summary: List[str] = []
+            for reviewer in reviewers:
+                print(f"[*] Round {round_idx} Reviewer: {reviewer}", flush=True)
+                if is_research:
+                    critique_prompt = (
+                        f"You are an Academic Peer Reviewer (`{reviewer}`). Rigorously audit this research draft "
+                        "for logical fallacies, ungrounded assertions, missing citations, or counter-theories. "
+                        f"Focus on intellectual rigor and conceptual clarity. Do NOT critique code.\n\n"
+                        f"Research Draft:\n{current_draft}"
+                    )
+                else:
+                    critique_prompt = (
+                        f"You are an Adversarial Peer Reviewer (`{reviewer}`). Brutally audit this draft "
+                        "for bugs, edge cases, security risks, or suboptimal design. Provide concrete code fixes.\n\n"
+                        f"Draft:\n{current_draft}"
+                    )
+                critique = call_tracked(
+                    config, reviewer, [{"role": "user", "content": critique_prompt}], tracker, "Reviewer", allow_fallback=False
+                )
+                if critique is None:
+                    continue
+                eval_result = evaluate_critique(config, drafter, critique, tracker=tracker)
+                tracker[reviewer].scores.append(float(eval_result["final_score"]))
+                critiques_summary.append(
+                    f"### Reviewer: `{reviewer}` | Score: **{eval_result['final_score']}** ({eval_result['status']})\n\n{critique}"
+                )
+
+            if round_idx == 1 and external_review_file and external_review_file.exists():
+                ext_text = external_review_file.read_text(encoding="utf-8")
+                ext_score = evaluate_critique(config, drafter, ext_text, tracker=tracker)
+                critiques_summary.append(
+                    f"### External File Reviewer (`{external_review_file.name}`) | Score: **{ext_score['final_score']}** ({ext_score['status']})\n\n{ext_text}"
+                )
+
+            debate_log.extend(critiques_summary)
+
+            rebuttal_prompt = (
+                f"You are the Lead Debater (`{drafter}`). Review all peer critiques below:\n"
+                "1. Concede points that identify real flaws or edge cases (Score >= 3.5).\n"
+                "2. Rebut objections that represent over-engineering or false premises.\n"
+                "3. State your revised technical stance before final synthesis.\n\n"
+                f"Draft:\n{current_draft}\n\n"
+                "Peer Critiques:\n" + "\n\n".join(critiques_summary)
+            )
+            rebuttal = call_tracked(config, drafter, [{"role": "user", "content": rebuttal_prompt}], tracker, "Rebuttal") or ""
+            debate_log.append(f"\n### Rebuttal & Defense (`{drafter}`)\n\n{rebuttal}\n")
+
+            if is_research:
+                synthesis_prompt = (
+                    f"You are the Academic Council Chair (`{drafter}`). Incorporate all research critiques marked Accepted "
+                    "(score >= 3.5), reconcile conflicting arguments, dismiss weak points, and produce a publication-grade "
+                    f"final research paper/proposal.\n\n"
+                    f"Current Draft:\n{current_draft}\n\n"
+                    f"Rebuttal:\n{rebuttal}\n\n"
+                    "Peer Critiques:\n" + "\n\n".join(critiques_summary)
+                )
+            else:
+                synthesis_prompt = (
+                    f"You are the Council Chairman (`{drafter}`). Incorporate all critiques marked Accepted "
+                    "(score >= 3.5), address Contested points, reject weak objections with brief rationale, "
+                    "and produce an upgraded, clean solution with working code.\n\n"
+                    f"Current Draft:\n{current_draft}\n\n"
+                    f"Rebuttal:\n{rebuttal}\n\n"
+                    "Peer Critiques:\n" + "\n\n".join(critiques_summary)
+                )
+            current_draft = call_tracked(config, drafter, [{"role": "user", "content": synthesis_prompt}], tracker, "Synthesizer") or current_draft
+    finally:
+        if current_draft:
+            final_path.write_text(current_draft, encoding="utf-8")
+        (ws / "council_debate_log.md").write_text("\n".join(debate_log), encoding="utf-8")
+        tracking_report = render_tracking_report(tracker, mode=mode, exclude_gemini=config.exclude_gemini)
+        (ws / "model_tracking_report.md").write_text(tracking_report, encoding="utf-8")
 
     if config.git_auto_commit:
         run_git_commit(
