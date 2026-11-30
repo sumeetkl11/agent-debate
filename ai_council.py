@@ -30,6 +30,14 @@ WEIGHTS = {
     "actionability": 0.15,
 }
 
+OMNIROUTE_NON_GEMINI_POOL = [
+    "kiro/claude-sonnet-4.5",
+    "ddgw/gpt-5.4-mini",
+    "antigravity/claude-sonnet-4-6",
+    "antigravity/claude-opus-4-6-thinking",
+    "kr/deepseek-3.2",
+]
+
 NON_GEMINI_DEFAULT_POOL = [
     "mistral-small-3.2-24b",
     "gpt-oss-120b",
@@ -120,9 +128,14 @@ def load_config(workspace: Optional[str] = None, exclude_gemini: bool = False) -
     ws_dir = Path(workspace or os.getenv("WORKSPACE_DIR", ".")).resolve()
     load_dotenv_file(ws_dir / ".env")
 
+    openrouter_url = os.getenv("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_URL)
     if exclude_gemini:
-        models = list(NON_GEMINI_DEFAULT_POOL)
-        fallback = "mistral-small-3.2-24b"
+        if "20128" in openrouter_url:
+            models = list(OMNIROUTE_NON_GEMINI_POOL)
+            fallback = "ddgw/gpt-5.4-mini"
+        else:
+            models = list(NON_GEMINI_DEFAULT_POOL)
+            fallback = "mistral-small-3.2-24b"
     else:
         drafter = os.getenv("MODEL_DRAFTER", "antigravity")
         critic_1 = os.getenv("MODEL_CRITIC_1", "claude-sonnet-4-5")
@@ -132,7 +145,7 @@ def load_config(workspace: Optional[str] = None, exclude_gemini: bool = False) -
 
     return CouncilConfig(
         openrouter_api_key=os.getenv("OPENROUTER_API_KEY", ""),
-        openrouter_url=os.getenv("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_URL),
+        openrouter_url=openrouter_url,
         omnirag_api_key=os.getenv("OMNIRAG_API_KEY", ""),
         omnirag_url=os.getenv("OMNIRAG_BASE_URL", ""),
         workspace_dir=ws_dir,
