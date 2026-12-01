@@ -38,6 +38,66 @@ OMNIROUTE_NON_GEMINI_POOL = [
     "kr/deepseek-3.2",
 ]
 
+# 3-Model Conditional Specialist Trio (3 Separate Providers = Separate Load):
+# 1. Antigravity / Gemini 4 Hydrogen -> antigravity/gemini-3.8-flash-high (Orchestration & Synthesis)
+# 2. Anthropic via Kiro             -> kiro/claude-sonnet-4.5 (Deep Coding, Concurrency & Security Audit)
+# 3. OpenAI via DuckDuckGo          -> ddgw/gpt-5.4-mini (Fast Reasoning, Research, Docs & Sanity Checks)
+SPECIALIST_PROFILES: Dict[str, Dict[str, object]] = {
+    "coding_architecture": {
+        "lead_gemini": "antigravity/gemini-3.8-flash-high",
+        "primary_specialist": "kiro/claude-sonnet-4.5",
+        "secondary_verifier": "ddgw/gpt-5.4-mini",
+        "reason": "Deep coding, concurrency, security, and systems architecture -> Anthropic (Kiro) leads implementation, OpenAI (DuckDuckGo) cross-verifies edge cases, Gemini leads synthesis.",
+        "keywords": (
+            "code", "python", "javascript", "typescript", "api", "bug", "debug", "refactor",
+            "thread", "async", "lock", "database", "sql", "security", "auth", "class",
+            "function", "algorithm", "cache", "rate limiter", "architecture", "docker", "test",
+        ),
+    },
+    "research_reasoning": {
+        "lead_gemini": "antigravity/gemini-3.8-flash-high",
+        "primary_specialist": "ddgw/gpt-5.4-mini",
+        "secondary_verifier": "kiro/claude-sonnet-4.5",
+        "reason": "Academic research, documentation, comparison, and fast logical clarity -> OpenAI (DuckDuckGo) leads structured analysis, Anthropic (Kiro) provides adversarial depth, Gemini synthesizes.",
+        "keywords": (
+            "research", "paper", "thesis", "essay", "proposal", "explain", "compare",
+            "analyze", "summary", "documentation", "readme", "study", "assignment",
+            "literature", "pros and cons", "strategy", "plan", "report",
+        ),
+    },
+}
+
+
+def route_task_by_condition(problem: str, mode: str = "code", exclude_gemini: bool = False) -> Dict[str, object]:
+    """Select the optimal non-overlapping multi-provider model order for a task."""
+    lower = problem.lower()
+    research_hits = sum(1 for kw in SPECIALIST_PROFILES["research_reasoning"]["keywords"] if kw in lower)
+    coding_hits = sum(1 for kw in SPECIALIST_PROFILES["coding_architecture"]["keywords"] if kw in lower)
+
+    if mode == "research" or (research_hits > coding_hits and coding_hits == 0):
+        profile_name = "research_reasoning"
+    else:
+        profile_name = "coding_architecture"
+
+    profile = SPECIALIST_PROFILES[profile_name]
+    ordered_models = [
+        str(profile["lead_gemini"]),
+        str(profile["primary_specialist"]),
+        str(profile["secondary_verifier"]),
+    ]
+    if exclude_gemini:
+        ordered_models = [m for m in ordered_models if not is_gemini_or_router(m)]
+
+    return {
+        "profile": profile_name,
+        "models": ordered_models,
+        "primary_specialist": str(profile["primary_specialist"]),
+        "secondary_verifier": str(profile["secondary_verifier"]),
+        "lead_gemini": None if exclude_gemini else str(profile["lead_gemini"]),
+        "reason": str(profile["reason"]),
+    }
+
+
 NON_GEMINI_DEFAULT_POOL = [
     "mistral-small-3.2-24b",
     "gpt-oss-120b",
@@ -137,11 +197,11 @@ def load_config(workspace: Optional[str] = None, exclude_gemini: bool = False) -
             models = list(NON_GEMINI_DEFAULT_POOL)
             fallback = "mistral-small-3.2-24b"
     else:
-        drafter = os.getenv("MODEL_DRAFTER", "antigravity")
-        critic_1 = os.getenv("MODEL_CRITIC_1", "claude-sonnet-4-5")
-        critic_2 = os.getenv("MODEL_CRITIC_2", "llama-3.3-70b")
+        drafter = os.getenv("MODEL_DRAFTER", "antigravity/gemini-3.8-flash-high")
+        critic_1 = os.getenv("MODEL_CRITIC_1", "kiro/claude-sonnet-4.5")
+        critic_2 = os.getenv("MODEL_CRITIC_2", "ddgw/gpt-5.4-mini")
         models = [drafter, critic_1, critic_2]
-        fallback = os.getenv("MODEL_FALLBACK", "auto")
+        fallback = os.getenv("MODEL_FALLBACK", "ddgw/gpt-5.4-mini")
 
     return CouncilConfig(
         openrouter_api_key=os.getenv("OPENROUTER_API_KEY", ""),
@@ -641,6 +701,8 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=None, help="Number of rotating debate rounds")
     parser.add_argument("--mode", type=str, choices=["code", "research"], default="code", help="Debate mode: code or research")
     parser.add_argument("--no-gemini", action="store_true", help="Strictly exclude all Gemini/Gemma/auto-router models")
+    parser.add_argument("--no-smart-route", action="store_true", help="Disable conditional specialist routing and use static .env order")
+    parser.add_argument("--route-only", action="store_true", help="Print conditional routing decision and exit without calling APIs")
     parser.add_argument("--discover", action="store_true", help="Auto-discover available models from /v1/models")
     parser.add_argument("--skip-identity", action="store_true", help="Skip initial model identity handshake")
     parser.add_argument("--external-review", type=str, default="ai_peer_review.md", help="Optional local peer review file")
@@ -650,14 +712,6 @@ def main() -> int:
     if args.rounds:
         config.max_rounds = args.rounds
 
-    if args.discover and config.openrouter_api_key:
-        try:
-            discovered = discover_available_models(config.openrouter_url, config.openrouter_api_key, exclude_gemini=args.no_gemini)
-            if discovered:
-                config.models = discovered[:8]
-        except Exception as err:
-            print(f"[!] Model discovery failed, using default pool: {err}", file=sys.stderr)
-
     if args.prompt:
         problem = args.prompt
     elif args.file:
@@ -665,6 +719,23 @@ def main() -> int:
     else:
         print("Error: Provide either --prompt or --file.", file=sys.stderr)
         return 1
+
+    if not args.no_smart_route and "20128" in config.openrouter_url:
+        route_plan = route_task_by_condition(problem, mode=args.mode, exclude_gemini=args.no_gemini)
+        config.models = list(route_plan["models"])
+        print(f"[*] Conditional Route Matched: {route_plan['profile']}")
+        print(f"[*] Routing Rationale: {route_plan['reason']}")
+        if args.route_only:
+            print(f"[*] Selected Models: {', '.join(config.models)}")
+            return 0
+
+    if args.discover and config.openrouter_api_key:
+        try:
+            discovered = discover_available_models(config.openrouter_url, config.openrouter_api_key, exclude_gemini=args.no_gemini)
+            if discovered:
+                config.models = discovered[:8]
+        except Exception as err:
+            print(f"[!] Model discovery failed, using default pool: {err}", file=sys.stderr)
 
     ext_path = config.workspace_dir / args.external_review if args.external_review else None
     print(f"[*] Starting AI Council [{args.mode.upper()} MODE] ({config.max_rounds} rounds) | no-gemini={config.exclude_gemini}")
