@@ -1,74 +1,39 @@
 ---
 name: agent-debate
-description: Autonomous multi-platform AI debate, peer-review council, and consensus workflow between Antigravity, Claude Desktop, and OpenRouter free LLMs (Gemini, DeepSeek R1, Llama 3.3). ONLY activate when the user explicitly asks for an AI debate, council review, or runs the agent-debate command (e.g., 'start debate', 'run agent debate', 'ai council', 'debate this with claude'). NEVER activate automatically for standard coding, planning, or conversational queries to preserve context tokens.
+description: Autonomous multi-platform AI debate, peer-review council, and consensus workflow combining Gemini 4 Hydrogen (Antigravity) with two distinct external providers — Anthropic (`kiro/claude-sonnet-4.5`) and OpenAI (`ddgw/gpt-5.4-mini`) — using task-based conditional routing and separate provider load. ONLY activate when the user explicitly asks for an AI debate, council review, or runs the agent-debate command. NEVER activate automatically for standard queries to preserve context tokens.
 ---
 
-# Agent Debate (AI Council) Skill
+# Agent Debate (3-Provider Conditional Specialist Council) Skill
 
-The **Agent Debate** skill coordinates a multi-platform adversarial council where different AI models (Antigravity/Gemini, Claude Desktop via MCP, DeepSeek R1, and Llama 3.3 via OpenRouter) critique, debate, score, and synthesize complex code and assignments into production-grade outputs.
-
----
-
-## When to Use This Skill
-- The user explicitly asks: *"Run agent debate on this problem"*, *"Start AI council"*, or *"Debate this code with Claude"*.
-- The user wants a second or third AI opinion on complex architecture or tricky bug fixes.
-- **DO NOT** trigger for standard daily coding, refactoring, or chat tasks (prevents token consumption).
+The **Agent Debate** skill runs an adversarial multi-platform council using **three distinct model families on separate provider loads** (never two Claude models):
 
 ---
 
-## Core Capabilities & Workflow
+## 3-Model Conditional Specialist Roster (Separate Load & Distinct Providers)
 
-1. **Rotating Drafter Architecture:**
-   - Rounds alternate the primary drafting model so no single model's biases dominate.
-   - Initial draft is saved to `initial_draft.md`.
-
-2. **Adversarial Peer Review:**
-   - Peer models evaluate the draft for edge cases, performance bottlenecks, and security gaps.
-   - External reviews (from Claude Desktop on laptop) are saved as `ai_peer_review.md`.
-
-3. **Quantitative 1–5 Scoring Matrix:**
-   - Each critique is evaluated on 4 criteria:
-     $$\text{Score} = (\text{Rigor} \times 0.35) + (\text{Impact} \times 0.30) + (\text{Feasibility} \times 0.20) + (\text{Actionability} \times 0.15)$$
-   - **Thresholds:**
-     - $\ge 3.5$: **Accepted** (must be incorporated)
-     - $2.5 - 3.4$: **Contested** (trade-offs debated)
-     - $< 2.5$: **Rejected** (dismissed with technical rationale)
-
-4. **Consensus Synthesis & Git Audit Trail:**
-   - Council Chairman synthesizes all approved feedback into `final_solution.md`.
-   - Every stage is automatically committed to Git with authorship attribution.
+| Seat | Model & Provider | Separate Load | Best At (Specialty) | Activation Condition |
+| :--- | :--- | :--- | :--- | :--- |
+| **Seat 1 (Lead)** | **Gemini 4 Hydrogen** *(IDE)* / `antigravity/gemini-3.8-flash-high` *(CLI)* | Antigravity | Architecture planning, long-context orchestration, rebuttal & final synthesis | Always active as Lead Debater & Synthesizer |
+| **Seat 2 (Code)** | **`kiro/claude-sonnet-4.5`** *(Anthropic via Kiro)* | Kiro | Complex algorithms, concurrency/locking, security auditing, multi-file engineering | Primary Drafter/Auditor when task involves **coding, debugging, architecture, security, or APIs** |
+| **Seat 3 (Fast QA)** | **`ddgw/gpt-5.4-mini`** *(OpenAI via DuckDuckGo)* | DuckDuckGo | Crisp logical verification, avoiding over-engineering, documentation, fast edge-case checks | Primary Drafter when task involves **research/docs/comparisons**, and fast cross-verifier during **coding** |
 
 ---
 
-## How to Execute the Debate
+## Conditional Routing Rules (`route_task_by_condition`)
 
-### Method 1: Interactive Windows Launcher (Fastest)
-Run the launcher in the workspace:
-```cmd
-scripts\run_council.bat
-```
+- **Coding / Systems / Security Condition:**  
+  `Gemini 4 Hydrogen` + `kiro/claude-sonnet-4.5` (Deep Code) + `ddgw/gpt-5.4-mini` (Fast Sanity Verifier)
+- **Research / Analysis / Documentation Condition:**  
+  `Gemini 4 Hydrogen` + `ddgw/gpt-5.4-mini` (Structured Analysis) + `kiro/claude-sonnet-4.5` (Deep Counter-Critique)
 
-### Method 2: Command Line Execution
+Verify which route triggers without spending tokens:
 ```bash
-# Pass inline problem prompt
-python ai_council.py --prompt "Design a thread-safe LRU cache with TTL in Python"
-
-# Or pass a problem file with custom rounds
-python ai_council.py --file problem.md --rounds 2
+python ai_council.py --route-only --prompt "Your prompt here"
 ```
-
-### Method 3: Cross-Device Watcher (Claude Desktop Sync)
-When working with Claude Desktop on a laptop over a shared folder:
-```cmd
-scripts\start_watcher.bat
-```
-`watcher.py` continuously monitors for any `ai_peer_review.md` written by Claude, logs changes, and auto-commits to Git.
 
 ---
 
-## Directory Reference
-- Workspace: `D:\codes\agent debate`
-- GitHub Repo: [https://github.com/sumeetkl11/agent-debate](https://github.com/sumeetkl11/agent-debate)
-- Orchestrator: `ai_council.py`
-- Watcher: `watcher.py`
-- Configuration: `.env` (copy from `.env.example`)
+## How to Trigger
+- Command: *"Run agent debate on this code"*
+- CLI: `python ai_council.py --prompt "..."` (uses conditional routing automatically on OmniRoute)
+- Script: `scripts\run_council.bat`
