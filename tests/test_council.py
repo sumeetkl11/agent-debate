@@ -51,6 +51,18 @@ class TestCouncilScoringAndParsing(unittest.TestCase):
         self.assertFalse(has_no_code)
         self.assertEqual(count_zero, 0)
 
+    def test_conditional_routing_selects_distinct_providers(self) -> None:
+        code_route = ai_council.route_task_by_condition("Build a thread-safe Redis lock in Python", mode="code")
+        self.assertEqual(code_route["profile"], "coding_architecture")
+        self.assertEqual(code_route["models"][0], "antigravity/gemini-3.8-flash-high")
+        self.assertEqual(code_route["models"][1], "kiro/claude-sonnet-4.5")
+        self.assertEqual(code_route["models"][2], "ddgw/gpt-5.4-mini")
+
+        research_route = ai_council.route_task_by_condition("Explain and compare thesis methodologies", mode="research")
+        self.assertEqual(research_route["profile"], "research_reasoning")
+        self.assertEqual(research_route["models"][1], "ddgw/gpt-5.4-mini")
+        self.assertEqual(research_route["models"][2], "kiro/claude-sonnet-4.5")
+
 
 class TestEnvAndEndToEndDebate(unittest.TestCase):
     """Verify .env loading, watcher snapshotting, and mocked debate execution."""
